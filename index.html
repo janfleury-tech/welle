@@ -57,7 +57,7 @@ main{max-width:680px;margin:auto;padding:calc(var(--st) + 20px) calc(var(--sr) +
 :root[data-theme=dark]{--glass:transparent;--rim:rgba(255,255,255,.34);--pill:transparent;--halo:0 0 2px #000,0 0 5px #000,0 0 9px #000;--drop:0 8px 28px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.5)}
 nav{transition:transform .35s cubic-bezier(.3,.9,.3,1);position:fixed;z-index:5;left:0;right:0;bottom:0;pointer-events:none;padding:0 calc(var(--sr) + 16px) max(12px,calc(var(--sb) - 12px)) calc(var(--sl) + 16px)}
 .glass svg{filter:drop-shadow(0 0 3px var(--bg))}
-.glass{pointer-events:auto;max-width:520px;margin:0 auto;background:var(--glass);text-shadow:var(--halo);box-shadow:inset 0 1px 0 var(--rim),inset 0 -1px 1px rgba(255,255,255,.10),var(--drop)}
+.glass{pointer-events:auto;max-width:520px;margin:0 auto;background:var(--glass);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);text-shadow:var(--halo);box-shadow:inset 0 1px 0 var(--rim),inset 0 -1px 1px rgba(255,255,255,.10),var(--drop)}
 nav .tabs{--i:0;display:flex;position:relative;border-radius:34px;padding:4px}
 nav .tabs::before{content:"";position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/4);border-radius:30px;background:var(--pill);box-shadow:inset 0 1px 0 var(--rim),inset 0 0 0 1px var(--line);transform:translateX(calc(var(--i)*100%));transition:transform .42s cubic-bezier(.3,1.35,.5,1)}
 nav .tabs button{position:relative;flex:1;min-width:0;min-height:54px;border-radius:30px;font-size:11px;font-weight:600;color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;transition:transform .18s}
