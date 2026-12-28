@@ -82,7 +82,7 @@ nav.away{transform:translateY(calc(100% + 24px))}nav.away .glass{pointer-events:
 .ov .con{max-width:680px;margin:auto;padding:14px calc(var(--sr) + 22px) calc(var(--sb) + 60px) calc(var(--sl) + 22px)}
 .read h1{font-size:29px;margin:6px 0 12px}.read .hero{width:100%;border-radius:18px;margin:16px 0;background:var(--soft)}
 .txt{font:19px/1.65 ui-serif,"New York",Georgia,serif;overflow-wrap:anywhere;margin-top:22px}.txt p{margin:0 0 1.1em}
-.txt img{max-width:100%;height:auto;border-radius:12px}.txt video,.txt iframe{display:block;width:100%;border:0;border-radius:18px;margin:1.2em 0;background:#000}.txt iframe{aspect-ratio:16/9}.txt video{max-height:70vh}.txt audio{display:block;width:100%;margin:1.2em 0}.sum{background:var(--soft);border-radius:18px;padding:16px 18px;margin:16px 0}.sum ul{margin:8px 0;padding-left:20px}.sum li{margin:6px 0}.txt figure{margin:1.4em 0}.txt figcaption{font:14px/1.45 -apple-system,system-ui,sans-serif;color:var(--mut)}
+.txt img{max-width:100%;height:auto;border-radius:12px}.txt video,.txt iframe{display:block;width:100%;border:0;border-radius:18px;margin:1.2em 0;background:#000}.txt iframe{aspect-ratio:16/9}.txt video{max-height:70vh}.txt audio{display:block;width:100%;margin:1.2em 0}.sum{background:var(--soft);border-radius:18px;padding:16px 18px;margin:16px 0}.sum ul{margin:8px 0;padding-left:20px}.sum li{margin:6px 0}.sum li button{display:inline;text-align:left;font:inherit;color:inherit;padding:0}.txt figure{margin:1.4em 0}.txt figcaption{font:14px/1.45 -apple-system,system-ui,sans-serif;color:var(--mut)}
 .txt h2,.txt h3,.txt h4{font-size:1.2em;margin:1.6em 0 .5em}.txt blockquote{margin:1.2em 0;padding-left:18px;border-left:2px solid var(--line);color:var(--mut)}
 .txt pre{overflow-x:auto;background:var(--soft);padding:14px;border-radius:12px;font-size:14px}.txt table{display:block;overflow-x:auto}
 .list>div{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.list>div:first-child{border-top:0}
@@ -649,6 +649,46 @@ function drawTabs(){showNav();const t=$('.tabs');   // Knöpfe bleiben bestehen,
   t.style.setProperty('--i',TABS.findIndex(x=>x[0]===tab));for(const b of t.children)b.dataset.k===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current')}
 const head=(t,...a)=>h('div',{class:'top'},h('h1',{},t),a);
 function render(){drawTabs();$('#main').replaceChildren(...VIEWS[tab]().flat(9).filter(Boolean));spin()}
+/* ===== Morgen- und Abendüberblick: entsteht beim ersten Öffnen ab 5 bzw. 17 Uhr ===== */
+let briefState='';
+function briefSlot(now=new Date()){
+  const d=new Date(now),hr=d.getHours(),name=hr>=5&&hr<17?'Morgen':'Abend';if(hr<5)d.setDate(d.getDate()-1);
+  return{name:name+'überblick',key:d.toDateString()+' '+name}}
+function briefItems(){
+  const news=since=>[...items.values()].filter(i=>i.kind==='article'&&i.title&&sources.has(i.sid)&&i.date>Date.now()-since).sort((a,b)=>b.date-a.date);
+  let all=news(14*36e5);if(all.length<8)all=news(48*36e5);
+  const by=new Map();for(const i of all)(by.get(i.sid)||by.set(i.sid,[]).get(i.sid)).push(i);   // reihum, damit keine Quelle alles füllt
+  const out=[],lists=[...by.values()];
+  for(let n=0;out.length<45&&lists.some(l=>l[n]);n++)for(const l of lists)if(l[n]&&out.length<45)out.push(l[n]);
+  return out}
+async function makeBrief(){
+  if(briefState==='busy'||busy||!cfg.proxy||!navigator.onLine)return;
+  const list=briefItems();if(list.length<3)return;
+  const slot=briefSlot();briefState='busy';if(tab==='feed')render();
+  try{
+    const text=list.map((i,n)=>`${n+1}. ${i.title}${i.text?' - '+i.text.slice(0,140):''}`).join('\n').slice(0,12000);
+    const r=await api('/summary',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text,mode:'brief'}),signal:AbortSignal.timeout(60000)});
+    const points=(await r.json()).summary.split('\n').map(l=>{const nums=[...l.matchAll(/\[(\d+)[^\]]*\]/g)],i=nums[0]&&list[nums[0][1]-1];
+      return{t:l.replace(/\[[\d,\s]+\]/g,'').replace(/^\s*[-*•]\s*/,'').replace(/\*\*/g,'').trim(),id:i?.id||''}}).filter(p=>p.t);
+    if(!points.length)throw Error('Die KI hat nichts geliefert');
+    ls.set('brief',{key:slot.key,at:Date.now(),points});briefState='';
+  }catch(e){briefState=e.name==='TimeoutError'?'Die KI braucht zu lange.':e.message}
+  if(tab==='feed'&&(scrollY<300||!stack.length))render();
+}
+function briefCard(){
+  if(!cfg.proxy)return null;
+  const slot=briefSlot(),b=ls.get('brief',null),fresh=b?.key===slot.key;
+  if(ls.get('briefoff','')===slot.key)return null;
+  if(!fresh&&!briefState)queueMicrotask(makeBrief);
+  if(!fresh&&briefState!=='busy'&&!briefState)return null;
+  const again=()=>{briefState='';ls.set('brief',null);makeBrief()};
+  return h('div',{class:'sum brief'},h('b',{},slot.name),
+    briefState==='busy'?h('p',{class:'mut sm',role:'status'},'Die wichtigsten News werden zusammengefasst …')
+    :!fresh?[h('p',{class:'err',role:'status'},briefState),btn('Nochmals versuchen',again)]
+    :[h('ul',{},b.points.map(p=>h('li',{},p.id&&items.has(p.id)?h('button',{onclick:()=>showItem(items.get(p.id))},p.t):p.t))),
+      h('p',{class:'mut sm'},`Stand ${new Date(b.at).toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})} Uhr. Von einer KI erstellt, sie kann Fehler enthalten.`),
+      h('div',{class:'row'},btn('Neu erstellen',again),btn('Ausblenden',()=>{ls.set('briefoff',slot.key);render()}))]);
+}
 const VIEWS={
   feed(){
     const hd=head('Welle',ib('search','Suche',showSearch),(()=>{const b=ib('ref','Aktualisieren',()=>refresh(true));b.id='ref';return b})());
@@ -658,7 +698,7 @@ const VIEWS={
     order||=mix();
     const F=[['all','Alles',()=>1],['article','Artikel',i=>i.kind==='article'],['video','Videos',i=>i.kind==='video'],['episode','Podcasts',i=>i.kind==='episode'],['post','Beiträge',i=>i.kind==='post']].filter(f=>f[0]==='all'||order.some(f[2]));
     const f=F.find(x=>x[0]===filter)||F[0],list=order.filter(f[2]),bad=[...sources.values()].filter(s=>s.error);
-    return[hd,F.length>2&&h('div',{class:'chips'},F.map(x=>h('button',{'aria-pressed':String(x===f),onclick:()=>{filter=x[0];shown=30;render()}},x[1]))),
+    return[hd,briefCard(),F.length>2&&h('div',{class:'chips'},F.map(x=>h('button',{'aria-pressed':String(x===f),onclick:()=>{filter=x[0];shown=30;render()}},x[1]))),
       !navigator.onLine&&h('div',{class:'note'},'Offline. Geladene und gespeicherte Artikel kannst du weiterlesen.'),
       bad.length>0&&h('div',{class:'note'},h('p',{},bad.length===1?`«${bad[0].name}» meldet einen Fehler.`:`${bad.length} Quellen melden einen Fehler.`),btn('Ansehen',showSources)),
       list.slice(0,shown).map(card),!list.length&&h('p',{class:'mut empty'},busy?'Lade Beiträge …':'Noch keine Beiträge. Tippe oben auf Aktualisieren.'),
