@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Welle</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://itunes.apple.com; style-src 'unsafe-inline'; img-src https: data: blob:; media-src https: http: blob:; connect-src 'self' https: http://localhost:* blob:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; manifest-src 'self' data:; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://itunes.apple.com; style-src 'unsafe-inline'; img-src https: data: blob:; media-src https: http: blob:; connect-src 'self' https: http://localhost:* blob:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://www.srf.ch; manifest-src 'self' data:; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="Ruhiger Feed für Nachrichten und Podcasts">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -82,7 +82,7 @@ nav.away{transform:translateY(calc(100% + 24px))}nav.away .glass{pointer-events:
 .ov .con{max-width:680px;margin:auto;padding:14px calc(var(--sr) + 22px) calc(var(--sb) + 60px) calc(var(--sl) + 22px)}
 .read h1{font-size:29px;margin:6px 0 12px}.read .hero{width:100%;border-radius:18px;margin:16px 0;background:var(--soft)}
 .txt{font:19px/1.65 ui-serif,"New York",Georgia,serif;overflow-wrap:anywhere;margin-top:22px}.txt p{margin:0 0 1.1em}
-.txt img{max-width:100%;height:auto;border-radius:12px}.txt video,.txt iframe{display:block;width:100%;border:0;border-radius:18px;margin:1.2em 0;background:#000}.txt iframe{aspect-ratio:16/9}.txt video{max-height:70vh}.txt figure{margin:1.4em 0}.txt figcaption{font:14px/1.45 -apple-system,system-ui,sans-serif;color:var(--mut)}
+.txt img{max-width:100%;height:auto;border-radius:12px}.txt video,.txt iframe{display:block;width:100%;border:0;border-radius:18px;margin:1.2em 0;background:#000}.txt iframe{aspect-ratio:16/9}.txt video{max-height:70vh}.txt audio{display:block;width:100%;margin:1.2em 0}.txt figure{margin:1.4em 0}.txt figcaption{font:14px/1.45 -apple-system,system-ui,sans-serif;color:var(--mut)}
 .txt h2,.txt h3,.txt h4{font-size:1.2em;margin:1.6em 0 .5em}.txt blockquote{margin:1.2em 0;padding-left:18px;border-left:2px solid var(--line);color:var(--mut)}
 .txt pre{overflow-x:auto;background:var(--soft);padding:14px;border-radius:12px;font-size:14px}.txt table{display:block;overflow-x:auto}
 .list>div{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.list>div:first-child{border-top:0}
@@ -195,7 +195,14 @@ const vfile=(u,t='')=>/^video\/|mpegurl/i.test(t)||/\.(mp4|m4v|mov|webm|m3u8)(\?
 function embedUrl(u){let m;
   if(m=/^https:\/\/(?:www\.)?(?:youtube(?:-nocookie)?\.com\/embed\/|youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{11})/.exec(u))return'https://www.youtube-nocookie.com/embed/'+m[1]+'?playsinline=1';
   if(m=/^https:\/\/player\.vimeo\.com\/video\/(\d+)/.exec(u))return'https://player.vimeo.com/video/'+m[1];
+  if(/^https:\/\/www\.srf\.ch\/play\/embed\?urn=urn:srf:(video|audio):[\w-]+$/.test(u))return u;
   return''}
+// SRF legt Video und Audio als Daten in eigene Kästen; abspielen lässt es sich mit dem offiziellen SRF-Player
+function srfMedia(e,base){
+  if(!/^https:\/\/www\.srf\.ch\//.test(base||''))return[];
+  try{return[JSON.parse(e.getAttribute('data-asset')||e.getAttribute('data-assets'))].flat().map(a=>String(a?.urn)).filter(u=>/^urn:srf:(video|audio):[\w-]+$/.test(u)).slice(0,3).map(u=>'https://www.srf.ch/play/embed?urn='+u)}catch{return[]}}
+const afile=(u,t='')=>/^audio\//i.test(t)||/\.(mp3|m4a|aac|ogg|opus)(\?|$)/i.test(u||'');
+function audioEl(src){const a=document.createElement('audio');for(const[k,x]of[['src',src],['controls',''],['preload','none']])a.setAttribute(k,x);return a}
 function videoEl(src,poster){const v=document.createElement('video');for(const[k,x]of[['src',src],['controls',''],['playsinline',''],['preload','none']])v.setAttribute(k,x);if(poster)v.setAttribute('poster',poster);else v.setAttribute('preload','metadata');return v}
 function frameEl(src){const f=document.createElement('iframe');for(const[k,x]of[['src',src],['title','Video'],['allow','fullscreen; picture-in-picture; encrypted-media'],['allowfullscreen',''],['loading','lazy'],['referrerpolicy','strict-origin-when-cross-origin']])f.setAttribute(k,x);return f}
 function clean(root,base){
@@ -203,6 +210,8 @@ function clean(root,base){
   const walk=(src,dst,depth)=>{for(const n of src.childNodes){
     if(n.nodeType===3){dst.append(n.data);continue}
     const T=n.nodeType===1?n.tagName.toUpperCase():'';
+    if(T&&(n.hasAttribute('data-asset')||n.hasAttribute('data-assets'))){const s=srfMedia(n,base);if(s.length){for(const u of s)dst.append(frameEl(u));continue}}
+    if(T==='AUDIO'){const u=[n,...n.querySelectorAll('source')].map(x=>https(abs(x.getAttribute('src')||x.getAttribute('data-src'),base))).find(u=>u.startsWith('https:'));if(u)dst.append(audioEl(u));continue}
     if(T==='VIDEO'){const s=[n,...n.querySelectorAll('source')].map(x=>[https(abs(x.getAttribute('src')||x.getAttribute('data-src'),base)),x.getAttribute('type')||'']).find(([u,t])=>u.startsWith('https:')&&(!t||vfile(u,t)));
       if(s){const p=https(abs(n.getAttribute('poster'),base));dst.append(videoEl(s[0],p.startsWith('https:')?p:''))}continue}
     if(T==='IFRAME'){const u=embedUrl(https(abs(n.getAttribute('src')||n.getAttribute('data-src'),base)));if(u)dst.append(frameEl(u));continue}
@@ -216,7 +225,7 @@ function clean(root,base){
     if(T==='A'){const u=abs(n.getAttribute('href')||'',base);if(!u){walk(n,dst,depth+1);continue}e.setAttribute('href',u);e.setAttribute('target','_blank');e.setAttribute('rel','noopener noreferrer')}
     if(T==='TD'||T==='TH')for(const a of['colspan','rowspan'])if(/^\d{1,2}$/.test(n.getAttribute(a)||''))e.setAttribute(a,n.getAttribute(a));
     walk(n,e,depth+1);
-    if(e.textContent.trim()||e.querySelector('img,video,iframe')||T==='BR'||T==='HR'||T==='TD')dst.append(e)}};
+    if(e.textContent.trim()||e.querySelector('img,video,audio,iframe')||T==='BR'||T==='HR'||T==='TD')dst.append(e)}};
   walk(root,out,0);return out;
 }
 const sanitize=(s,base)=>{const d=document.implementation.createHTMLDocument('').createElement('div');d.append(clean(parseHtml(s).body,base));return d.innerHTML};
@@ -240,7 +249,7 @@ function parseFeed(text,s){
     const link=abs(linkOf(e),site),html=rich(e,'encoded','content')||rich(e,'content')||rich(e,'description')||rich(e,'summary')||t(e,'summary','itunes');
     const all=[...e.getElementsByTagName('*')],media=all.filter(x=>x.prefix==='media');
     const enc=[...kids(e,'enclosure').map(x=>({u:x.getAttribute('url'),t:x.getAttribute('type')||''})),...kids(e,'link').filter(x=>x.getAttribute('rel')==='enclosure').map(x=>({u:x.getAttribute('href'),t:x.getAttribute('type')||''}))].filter(x=>x.u);
-    const au=enc.find(x=>/^audio/i.test(x.t)||/\.(mp3|m4a|aac|ogg|opus)(\?|$)/i.test(x.u)),yt=t(e,'videoId','yt');
+    const au=[...enc,...media.filter(x=>x.localName==='content').map(x=>({u:x.getAttribute('url'),t:x.getAttribute('type')||(x.getAttribute('medium')==='audio'?'audio/':'')}))].find(x=>x.u&&afile(x.u,x.t)),yt=t(e,'videoId','yt');
     const vid=yt?null:[...enc,...media.filter(x=>x.localName==='content').map(x=>({u:x.getAttribute('url'),t:x.getAttribute('type')||(x.getAttribute('medium')==='video'?'video/':'')}))].find(x=>x.u&&!/^(audio|image)/i.test(x.t)&&vfile(x.u,x.t));
     let img=yt?`https://i.ytimg.com/vi/${encodeURIComponent(yt)}/hqdefault.jpg`:one(e,'image','itunes')?.getAttribute('href')||media.find(x=>x.localName==='thumbnail')?.getAttribute('url')||media.find(x=>x.localName==='content'&&(x.getAttribute('medium')==='image'||/^image/.test(x.getAttribute('type')||'')))?.getAttribute('url')||enc.find(x=>/^image/.test(x.t))?.u;
     if(!img&&!au)img=[...parseHtml(html).images].find(i=>/^(https?:)?\/\//.test(i.getAttribute('src')||'')&&+(i.getAttribute('width')||99)>60)?.getAttribute('src');
@@ -474,11 +483,13 @@ function dropByline(d,url){
   if(/^https:\/\/(www\.)?20min\.ch\//.test(url))for(const m of d.querySelectorAll('img[src*="//media.20min.ch/"],a[href*="google.com/preferences"]'))m.remove();
 }
 function pageVideo(d,base){
-  const found=[...d.querySelectorAll('meta[property^="og:video"],meta[name="twitter:player:stream"]')].map(m=>m.content);
-  const scan=(x,n)=>{if(!x||typeof x!=='object'||n>8)return;if([x['@type']].flat().includes('VideoObject'))found.push(x.contentUrl,x.embedUrl);for(const v of Object.values(x))scan(v,n+1)};
+  const box=d.querySelector('article [data-asset],article [data-assets]'),own=box&&srfMedia(box,base)[0];if(own)return frameEl(own);
+  const found=[...d.querySelectorAll('meta[property^="og:video"],meta[name="twitter:player:stream"],meta[property^="og:audio"]')].map(m=>m.content);
+  const scan=(x,n)=>{if(!x||typeof x!=='object'||n>8)return;if([x['@type']].flat().some(t=>t==='VideoObject'||t==='AudioObject'))found.push(x.contentUrl,x.embedUrl);for(const v of Object.values(x))scan(v,n+1)};
   for(const s of d.querySelectorAll('script[type="application/ld+json"]'))try{scan(JSON.parse(s.textContent),0)}catch{}
   const all=found.filter(u=>typeof u==='string').map(u=>https(abs(u,base))).filter(u=>u.startsWith('https:'));
   const file=all.find(u=>vfile(u));if(file)return videoEl(file);
+  const sound=all.find(u=>afile(u));if(sound)return audioEl(sound);
   const e=all.map(embedUrl).find(Boolean);return e?frameEl(e):null}
 async function loadFull(i){
   const d=parseHtml(await getText(i.link));let best=null,max=0;
@@ -493,8 +504,8 @@ async function loadFull(i){
   const a=best.closest('article');if(a&&a.textContent.length<best.textContent.length*2.5)best=a;
   for(const e of best.querySelectorAll('h1,[hidden],[aria-hidden=true],[class*=share],[class*=related],[class*=newsletter],[class*=advert],[class*=cookie]'))e.remove();
   const o=document.createElement('div');o.append(clean(best,i.link));
-  if(video&&!o.querySelector('video,iframe')){if(video.tagName==='VIDEO'&&i.image){video.setAttribute('poster',i.image);video.setAttribute('preload','none')}o.prepend(video)}
-  i.full=o.innerHTML;i.fv=2;
+  if(video&&!o.querySelector('video,audio,iframe')){if(video.tagName==='VIDEO'&&i.image){video.setAttribute('poster',i.image);video.setAttribute('preload','none')}o.prepend(video)}
+  i.full=o.innerHTML;i.fv=3;
   if(items.has(i.id)){items.get(i.id).full=i.full;await quiet(put('items',items.get(i.id)))}
 }
 
@@ -573,7 +584,7 @@ function showItem(i){
   sheet(srcName(i)||'Artikel',(c,a,el)=>{
     a.append(saveBtn(i));if(i.link)a.append(ib('ext','Original öffnen',()=>window.open(i.link,'_blank','noopener')));
     c.classList.add('read');
-    if(i.full&&i.fv!==2&&navigator.onLine&&cfg.proxy&&/20min\.ch\//.test(i.link||''))i.full='';   // früher geladene Fassung neu holen
+    if(i.full&&i.fv!==3&&navigator.onLine&&cfg.proxy)i.full='';   // früher geladene Fassung neu holen
     const body=h('div',{class:'txt'}),html=i.full||i.html;
     c.append(meta(i,new Date(i.date).toLocaleDateString('de-CH',{day:'numeric',month:'long',year:'numeric'})),h('h1',{},i.title||''));
     if(i.sub)c.append(h('p',{class:'mut'},i.sub));
@@ -583,7 +594,7 @@ function showItem(i){
         v.replaceChildren(h('iframe',{src:`https://www.youtube-nocookie.com/embed/${encodeURIComponent(i.yt)}?playsinline=1&autoplay=1`,style:'width:100%;aspect-ratio:16/9;border:0;border-radius:18px;margin:16px 0',allow:'autoplay; fullscreen; picture-in-picture; encrypted-media',allowfullscreen:true,referrerpolicy:'strict-origin-when-cross-origin',title:i.title}))}},ic('play')));
       c.append(v,h('div',{class:'txt',style:'white-space:pre-wrap'},i.text||''));return}
     const frag=clean(parseHtml(html).body,i.link);
-    const hasVid=!!(i.video&&!frag.querySelector('video,iframe'));
+    const hasVid=!!(i.video&&!frag.querySelector('video,audio,iframe'));
     if(hasVid)c.append(h('div',{class:'txt'},videoEl(i.video,i.image)));
     if(i.image&&!hasVid&&i.kind!=='episode'&&!frag.querySelector('img,video,iframe'))c.append(img(i.image,'hero'));
     body.append(frag);if(!html&&i.text)body.append(h('p',{},i.text));c.append(body);
@@ -823,7 +834,8 @@ for(const n of['online','offline'])addEventListener(n,()=>{if(tab==='feed'&&!sta
   // Nicht mehr gebrauchte Folgen aufräumen
   const used=new Set([...queue,...hist,...files.keys(),cur?.id]),old=[...eps.keys()].filter(i=>!used.has(i)&&!(prog.get(i)&&!prog.get(i).done&&Date.now()-prog.get(i).at<60*DAY));if(old.length){old.forEach(i=>eps.delete(i));quiet(del('eps',...old))}
 // Startet ein Video, macht der Podcast Pause
-document.addEventListener('play',e=>{if(e.target.tagName==='VIDEO'&&wanted)pause()},true);
+document.addEventListener('play',e=>{if(e.target!==audio&&/^(VIDEO|AUDIO)$/.test(e.target.tagName)&&wanted)pause()},true);
+audio.addEventListener('playing',()=>{for(const m of document.querySelectorAll('.read video,.read audio'))m.pause()});
 })();
 </script>
 </body>
