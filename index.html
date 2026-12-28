@@ -88,7 +88,7 @@ nav.away{transform:translateY(calc(100% + 24px))}nav.away .glass{pointer-events:
 .media .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;text-align:left}.media b{font-size:15px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .media .seek{display:block;width:100%;padding:8px 0;min-height:0}.media .line{display:block;height:5px;border-radius:3px;background:var(--line);overflow:hidden}.media .line i{display:block;height:100%;width:0;background:var(--acc)}
 .media .go{width:50px;height:50px;border-radius:50%;background:var(--card);flex:none;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 10px rgba(10,30,40,.15)}
-.vbox{margin:1.2em 0}.vbox video{margin:0!important}
+.vbox{margin:1.2em 0}.vbox video{margin:0!important}.vbox{position:relative}.vbox .vgo{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:72px;height:72px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:flex;align-items:center;justify-content:center}.vbox .vgo svg{width:34px;height:34px;fill:currentColor}
 .txt h2,.txt h3,.txt h4{font-size:1.2em;margin:1.6em 0 .5em}.txt blockquote{margin:1.2em 0;padding-left:18px;border-left:2px solid var(--line);color:var(--mut)}
 .txt pre{overflow-x:auto;background:var(--soft);padding:14px;border-radius:12px;font-size:14px}.txt table{display:block;overflow-x:auto}
 .list>div{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.list>div:first-child{border-top:0}
@@ -390,7 +390,7 @@ if('audioSession'in navigator){
 }
 function setSource(ep,url,t){cur=ep;pending=t>0||ep.from?(t>0?t:0)+(ep.from||0):null;audio.defaultPlaybackRate=cfg.rate;audio.src=url;audio.playbackRate=cfg.rate;metadata();if(!ep.news)ls.set('now',{id:ep.id,t:t||0})}
 function play(retry){
-  if(!cur)return;videoOwns=false;wanted=true;interrupted=false;msg='';if(!retry)tries=0;
+  if(!cur)return;wanted=true;interrupted=false;msg='';if(!retry)tries=0;
   if(sleepAt&&sleepAt<Date.now())sleepAt=0;
   const my=++token,from=pos();
   if(audio.error||!audio.src)setSource(cur,urlOf(cur),from);
@@ -437,14 +437,14 @@ audio.addEventListener('timeupdate',()=>{if(pending!==null)return;
   if(sleepAt&&Date.now()>=sleepAt){sleepAt=0;pause();return}
   if(Date.now()-lastSave>4000&&!audio.ended)savePos();if(!document.hidden)drawTime()});
 audio.addEventListener('loadedmetadata',()=>{if(pending!==null){audio.currentTime=Math.min(pending,(audio.duration||1e9)-1);pending=null}position();drawPlayer()});
-audio.addEventListener('playing',()=>{videoOwns=false;wanted=true;interrupted=false;msg='';handlers();metadata();position();drawPlayer()});   // iOS beachtet Handler teils erst, wenn etwas spielt
+audio.addEventListener('playing',()=>{wanted=true;interrupted=false;msg='';handlers();metadata();position();drawPlayer()});   // iOS beachtet Handler teils erst, wenn etwas spielt
 audio.addEventListener('pause',()=>{if(audio.ended||!audio.paused)return;if(pending===null)savePos();if(wanted){wanted=false;interrupted=true;token++;msg='Unterbrochen. Play spielt hier weiter.'}position();drawPlayer()});
 audio.addEventListener('error',()=>{if(wanted)recover(token,pos())});
 audio.addEventListener('seeked',()=>{position();drawTime()});
 const ms=navigator.mediaSession;
 function metadata(){if(!ms||!window.MediaMetadata||!cur)return;const c=cover(cur);
   ms.metadata=new MediaMetadata({title:cur.title,artist:srcName(cur),album:'Welle',artwork:[c?{src:c}:{src:$('link[rel=apple-touch-icon]').href,sizes:'180x180',type:'image/png'}]})}
-function position(){if(!ms||videoOwns)return;ms.playbackState=wanted?'playing':'paused';const d=total();if(!ms.setPositionState||!isFinite(d)||!d)return;try{ms.setPositionState({duration:d,playbackRate:audio.playbackRate||1,position:Math.min(pos(),d)})}catch{}}
+function position(){if(!ms)return;ms.playbackState=wanted?'playing':'paused';const d=total();if(!ms.setPositionState||!isFinite(d)||!d)return;try{ms.setPositionState({duration:d,playbackRate:audio.playbackRate||1,position:Math.min(pos(),d)})}catch{}}
 function handlers(){if(!ms)return;const s=cfg.keys!=='track',t=cfg.keys!=='seek',H={play:()=>play(),pause,
   seekbackward:s?()=>seekTo(pos()-15):null,seekforward:s?()=>seekTo(pos()+30):null,previoustrack:t&&!cur?.news?prevEp:null,nexttrack:t&&!cur?.news?nextEp:null,seekto:a=>seekTo(a.seekTime)};
   for(const k in H)try{ms.setActionHandler(k,H[k])}catch{}}
@@ -642,13 +642,35 @@ function srfData(urn){
     return{video:urn.includes(':video:'),url,sound:seg&&native&&hls||file||hls,poster:https(info.imageUrl||''),title:info.title,dur:(info.duration||0)/1000,from,to}}).catch(e=>{srfCache.delete(urn);throw e}));
   return srfCache.get(urn);
 }
+// Der Ton läuft im dauerhaften Audio-Element (läuft bei gesperrtem Bildschirm weiter), das Video zeigt stumm das Bild dazu
+let hiddenAt=0;
+const follows=v=>!!v.follow&&cur?.id===v.news?.id;
+const followers=()=>[...document.querySelectorAll('.vbox video')].filter(v=>v.follow);
+const stopPicture=v=>{if(!v.paused){v.quiet=Date.now();v.pause()}};
+function syncPicture(v){const t=v.news.from+pos();if(v.seeking||Math.abs(v.currentTime-t)<.7)return;v.auto=t;v.currentTime=t}
+function showPicture(v){if(document.hidden||!follows(v))return;syncPicture(v);if(v.paused)v.play().catch(()=>{})}
 function videoBox(v,m){
-  v.news=m;
-  if(m.to){const keepIn=()=>{if(v.currentTime<m.from-1)v.currentTime=m.from};   // Video auf den Ausschnitt begrenzen
-    v.addEventListener('loadedmetadata',keepIn);v.addEventListener('play',keepIn);v.addEventListener('seeked',keepIn);
-    v.addEventListener('timeupdate',()=>{if(v.currentTime>=m.to){v.pause();v.currentTime=m.from}})}
-  return h('div',{class:'vbox'},v);
+  v.news=m;v.removeAttribute('controls');
+  const go=h('button',{class:'vgo','aria-label':'Video abspielen',onclick:()=>{
+    v.follow=true;v.muted=true;v.setAttribute('controls','');go.remove();
+    playNews(m,Math.max(0,v.currentTime-m.from));      // direkt im Tippen: nur so erlaubt iOS den Ton
+    v.auto=m.from+pos();v.currentTime=v.auto;v.play().catch(()=>{});
+  }},ic('play'));
+  v.addEventListener('volumechange',()=>{if(v.follow&&!v.muted)v.muted=true});   // sonst wäre der Ton doppelt
+  // Bedienung im Video wirkt auf den Ton
+  v.addEventListener('seeking',()=>{if(follows(v)&&!document.hidden&&Math.abs(v.currentTime-(v.auto??-9))>.5)seekTo(v.currentTime-m.from)});
+  v.addEventListener('play',()=>{if(v.follow&&!wanted&&!document.hidden)playNews(m,Math.max(0,v.currentTime-m.from))});
+  v.addEventListener('pause',()=>{if(!v.follow||Date.now()-(v.quiet||0)<500)return;
+    setTimeout(()=>{if(v.isConnected&&v.paused&&!document.hidden&&Date.now()-hiddenAt>2000&&follows(v)&&wanted)pause()},400)});   // nicht, wenn iOS beim Sperren anhält
+  if(m.to)v.addEventListener('loadedmetadata',()=>{if(v.currentTime<m.from-1)v.currentTime=m.from});
+  return h('div',{class:'vbox'},v,go);
 }
+audio.addEventListener('timeupdate',()=>{if(!document.hidden)for(const v of followers())if(follows(v)&&!v.paused)syncPicture(v)});
+audio.addEventListener('pause',()=>{if(audio.paused)followers().forEach(stopPicture)});
+audio.addEventListener('playing',()=>followers().forEach(v=>follows(v)?showPicture(v):stopPicture(v)));
+document.addEventListener('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now();return}
+  hiddenAt=Date.now();for(const v of followers())if(wanted)showPicture(v);else stopPicture(v)});
+
 // Standard-Player durch eigene Karten ersetzen
 function enhance(root,i){
   for(const a of root.querySelectorAll('audio'))a.replaceWith(mediaCard(newsTrack(i,a.getAttribute('src'),i.title,'')));
@@ -659,12 +681,6 @@ function enhance(root,i){
       f.replaceWith(d.video?videoBox(videoEl(d.to?`${d.url}#t=${d.from},${d.to}`:d.url,d.poster),m):mediaCard(m))}).catch(()=>{});   // sonst bleibt der SRF-Player
   }
 }
-// Startet ein Video, gehören Sperrbildschirm und Kopfhörertasten dem Video, nicht mehr dem Podcast
-let videoOwns=false;
-document.addEventListener('play',e=>{const v=e.target;if(v.tagName!=='VIDEO')return;videoOwns=true;if(!ms)return;
-  for(const k of['play','pause','seekbackward','seekforward','previoustrack','nexttrack','seekto'])try{ms.setActionHandler(k,null)}catch{}
-  try{ms.setPositionState?.();ms.playbackState='none';if(window.MediaMetadata&&v.news)ms.metadata=new MediaMetadata({title:v.news.title,artist:v.news.src,album:'Welle',artwork:v.news.image?[{src:v.news.image}]:[]})}catch{}},true);
-
 /* ===== Lesemodus ===== */
 function showItem(i){
   if(items.has(i.id)&&!i.seen){i.seen=1;quiet(put('items',i))}
@@ -973,8 +989,8 @@ for(const n of['online','offline'])addEventListener(n,()=>{if(tab==='feed'&&!sta
   // Nicht mehr gebrauchte Folgen aufräumen
   const used=new Set([...queue,...hist,...files.keys(),cur?.id]),old=[...eps.keys()].filter(i=>!used.has(i)&&!(prog.get(i)&&!prog.get(i).done&&Date.now()-prog.get(i).at<60*DAY));if(old.length){old.forEach(i=>eps.delete(i));quiet(del('eps',...old))}
 // Startet ein Video, macht der Podcast Pause
-document.addEventListener('play',e=>{if(e.target!==audio&&/^(VIDEO|AUDIO)$/.test(e.target.tagName)&&wanted)pause()},true);
-audio.addEventListener('playing',()=>{for(const m of document.querySelectorAll('.read video,.read audio'))m.pause()});
+document.addEventListener('play',e=>{if(e.target!==audio&&!e.target.follow&&/^(VIDEO|AUDIO)$/.test(e.target.tagName)&&wanted)pause()},true);
+audio.addEventListener('playing',()=>{for(const m of document.querySelectorAll('.read video,.read audio'))if(!m.follow)m.pause()});
 })();
 </script>
 </body>
