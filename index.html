@@ -82,7 +82,7 @@ nav.away{transform:translateY(calc(100% + 24px))}nav.away .glass{pointer-events:
 .ov .con{max-width:680px;margin:auto;padding:14px calc(var(--sr) + 22px) calc(var(--sb) + 60px) calc(var(--sl) + 22px)}
 .read h1{font-size:29px;margin:6px 0 12px}.read .hero{width:100%;border-radius:18px;margin:16px 0;background:var(--soft)}
 .txt{font:19px/1.65 ui-serif,"New York",Georgia,serif;overflow-wrap:anywhere;margin-top:22px}.txt p{margin:0 0 1.1em}
-.txt img{max-width:100%;height:auto;border-radius:12px}.txt video,.txt iframe{display:block;width:100%;border:0;border-radius:18px;margin:1.2em 0;background:#000}.txt iframe{aspect-ratio:16/9}.txt video{max-height:70vh}.txt audio{display:block;width:100%;margin:1.2em 0}.txt figure{margin:1.4em 0}.txt figcaption{font:14px/1.45 -apple-system,system-ui,sans-serif;color:var(--mut)}
+.txt img{max-width:100%;height:auto;border-radius:12px}.txt video,.txt iframe{display:block;width:100%;border:0;border-radius:18px;margin:1.2em 0;background:#000}.txt iframe{aspect-ratio:16/9}.txt video{max-height:70vh}.txt audio{display:block;width:100%;margin:1.2em 0}.sum{background:var(--soft);border-radius:18px;padding:16px 18px;margin:16px 0}.sum ul{margin:8px 0;padding-left:20px}.sum li{margin:6px 0}.txt figure{margin:1.4em 0}.txt figcaption{font:14px/1.45 -apple-system,system-ui,sans-serif;color:var(--mut)}
 .txt h2,.txt h3,.txt h4{font-size:1.2em;margin:1.6em 0 .5em}.txt blockquote{margin:1.2em 0;padding-left:18px;border-left:2px solid var(--line);color:var(--mut)}
 .txt pre{overflow-x:auto;background:var(--soft);padding:14px;border-radius:12px;font-size:14px}.txt table{display:block;overflow-x:auto}
 .list>div{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.list>div:first-child{border-top:0}
@@ -270,7 +270,7 @@ async function fetchSource(s,text){
     const f=parseFeed(text||await getText(s.url),s);if(!sources.has(s.id)&&!text)return;
     if(!s.named&&f.name){s.name=f.name;s.named=true}if(f.image)s.image=f.image;
     if(s.kind==='feed'&&f.items.filter(i=>i.audio).length>f.items.length/2)s.kind='podcast';
-    const fresh=f.items.map(i=>{const o=items.get(i.id);return{...i,src:s.name,simg:s.image,...(o?{full:o.full,fv:o.fv,seen:o.seen,date:isNaN(o.date)?i.date:o.date}:{})}});
+    const fresh=f.items.map(i=>{const o=items.get(i.id);return{...i,src:s.name,simg:s.image,...(o?{full:o.full,fv:o.fv,sum:o.sum,seen:o.seen,date:isNaN(o.date)?i.date:o.date}:{})}});
     for(const i of fresh)items.set(i.id,i);
     const mine=[...items.values()].filter(i=>i.sid===s.id).sort((a,b)=>b.date-a.date),old=mine.slice(s.kind==='podcast'?200:100);
     for(const i of old)items.delete(i.id);
@@ -514,6 +514,18 @@ async function loadFull(i){
   if(items.has(i.id)){items.get(i.id).full=i.full;await quiet(put('items',items.get(i.id)))}
 }
 
+// Holt bei Bedarf zuerst den ganzen Artikel, dann die Kurzfassung vom eigenen Worker
+async function summarize(i){
+  if(!navigator.onLine)throw Error('Zum Zusammenfassen brauchst du eine Internetverbindung.');
+  if(!i.full&&i.link&&!/reddit\.com/.test(i.link))await loadFull(i).catch(()=>{});
+  const text=plain(i.full||i.html||i.text);
+  if(text.length<200)throw Error('Der Text ist zu kurz zum Zusammenfassen.');
+  const r=await api('/summary',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:text.slice(0,12000)}),signal:AbortSignal.timeout(60000)}).catch(e=>{throw e.name==='TimeoutError'?Error('Die KI braucht zu lange. Bitte nochmals versuchen.'):e});
+  i.sum=(await r.json()).summary;
+  if(items.has(i.id)){const o=items.get(i.id);o.sum=i.sum;o.full=i.full;o.fv=i.fv;await quiet(put('items',o))}
+  const s=saved.get(i.id);if(s){s.sum=i.sum;s.full=i.full;s.fv=i.fv;await quiet(put('saved',s))}
+}
+
 /* ===== Mitteilungen ===== */
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const unb64=s=>Uint8Array.from(atob(s.trim().replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
@@ -585,7 +597,7 @@ const epRow=(ep,extra)=>h('div',{},h('button',{class:'g',onclick:()=>showItem(ep
 /* ===== Lesemodus ===== */
 function showItem(i){
   if(items.has(i.id)&&!i.seen){i.seen=1;quiet(put('items',i))}
-  let state='';
+  let state='',sumState='';
   sheet(srcName(i)||'Artikel',(c,a,el)=>{
     a.append(saveBtn(i));if(i.link)a.append(ib('ext','Original öffnen',()=>window.open(i.link,'_blank','noopener')));
     c.classList.add('read');
@@ -593,6 +605,13 @@ function showItem(i){
     const body=h('div',{class:'txt'}),html=i.full||i.html;
     c.append(meta(i,new Date(i.date).toLocaleDateString('de-CH',{day:'numeric',month:'long',year:'numeric'})),h('h1',{},i.title||''));
     if(i.sub)c.append(h('p',{class:'mut'},i.sub));
+    if(i.kind==='article'&&cfg.proxy){
+      if(i.sum)c.append(h('div',{class:'sum'},h('b',{},'Zusammenfassung'),h('ul',{},i.sum.split('\n').map(l=>l.replace(/^\s*[-*•]\s*/,'').replace(/\*\*/g,'').trim()).filter(Boolean).map(l=>h('li',{},l))),h('p',{class:'mut sm'},'Von einer KI erstellt. Sie kann Fehler enthalten.')));
+      else c.append(h('div',{class:'row'},btn(sumState==='busy'?'Fasse zusammen …':'Zusammenfassen',async()=>{
+        if(sumState==='busy')return;const draw=()=>stack.find(s=>s.el===el)?.draw();sumState='busy';draw();
+        try{await summarize(i);sumState=''}catch(e){sumState=e.message}draw()},'pri')));
+      if(sumState&&sumState!=='busy')c.append(h('p',{class:'err',role:'status'},sumState));
+    }
     if(i.kind==='episode')c.append(h('div',{class:'row'},playBtn(i),ib('q','Zur Warteschlange',()=>enqueue(i)),dlBtn(i)));
     if(i.kind==='video'){
       const v=h('div',{class:'vid'},img(i.image,'hero'),h('button',{class:'pl','aria-label':'Video abspielen',onclick:()=>{if(wanted)pause();
