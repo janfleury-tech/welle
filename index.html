@@ -711,8 +711,11 @@ function showCloud(){
 }
 
 /* ===== Player-Oberfläche ===== */
+let toldMsg='';
 function drawPlayer(){
-  const m=$('#mini');m.hidden=!cur;if(!cur)return;
+  const m=$('#mini');m.hidden=!cur||!wanted;if(!cur)return;   // nur sichtbar, während etwas läuft
+  // Ohne Mini-Player würden Fehler sonst unbemerkt bleiben (einfache Unterbrüche nicht melden)
+  if(msg&&msg!==toldMsg&&!msg.startsWith('Unterbrochen')&&!stack.some(s=>s.el.id==='full'))toast(msg);toldMsg=msg;
   const c=cover(cur),w=h('span',{class:'line','aria-hidden':'true'},h('i'));
   m.replaceChildren(h('div',{class:'in glass'},h('button',{class:'go','aria-label':'Player öffnen: '+cur.title,onclick:showFull},img(c),h('span',{class:'tx'},h('b',{},cur.title),msg?h('span',{class:'sm err'},msg):w)),
     ib(wanted?'pause':'play',wanted?'Pause':'Abspielen',()=>wanted?pause():play()),ib('next','Nächste Folge',nextEp)));
