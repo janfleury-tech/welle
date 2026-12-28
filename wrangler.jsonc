@@ -1,0 +1,10 @@
+// Einstellungen für das Deployment aus GitHub (Cloudflare Workers Builds)
+{
+  "name": "welle",
+  "main": "worker.js",
+  "compatibility_date": "2025-06-01",
+  "workers_dev": true,
+  "keep_vars": true, // im Dashboard eingetragene Werte beim Deploy behalten
+  "kv_namespaces": [{ "binding": "KV", "id": "5fb1a122bd6043488d7e07cfc8a4cdbb" }],
+  "triggers": { "crons": ["*/15 * * * *"] }
+}
