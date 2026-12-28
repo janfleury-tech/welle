@@ -39,7 +39,7 @@ export default {
       if (route === 'GET /config') return json({ ok: true, push: pushReady(env), vapid: env.VAPID_PUBLIC || '' });
       if (route === 'GET /feed') return await proxyFeed(u.searchParams.get('url'), cors);
       if (route === 'GET /file') return await proxyFile(u.searchParams.get('url'), req, cors);
-      if (route === 'POST /subscribe' || route === 'POST /unsubscribe' || route === 'POST /test' || route === 'POST /check') {
+      if (route === 'POST /subscribe' || route === 'POST /unsubscribe' || route === 'POST /test') {
         if (!pushReady(env)) return json({ error: 'Mitteilungen sind im Worker nicht eingerichtet (KV oder VAPID fehlt)' }, 503);
         const text = await req.text();
         if (text.length > 60_000) return json({ error: 'Anfrage zu gross' }, 413);
@@ -49,11 +49,6 @@ export default {
         if (u.pathname === '/test') {
           const status = await sendPush(env, sub, { title: 'Welle', body: 'Mitteilungen funktionieren.', data: null });
           return status < 300 ? json({ ok: true }) : json({ error: 'Push-Dienst antwortet mit ' + status }, 502);
-        }
-        if (u.pathname === '/check') {                 // Diagnose: sofort prüfen und berichten
-          const mine = await env.KV.get(key, 'json');
-          const results = mine ? await checkFeeds(env, Date.now(), key) : [];
-          return json({ known: !!mine, sources: mine ? mine.sources.length : 0, results, cron: await env.KV.get('run', 'json') });
         }
         const sources = (Array.isArray(body.sources) ? body.sources : []).slice(0, 100).map(s => ({
           url: safeUrl(s.url).href, name: String(s.name || '').slice(0, 120), kind: String(s.kind || '').slice(0, 20) }));
@@ -145,11 +140,10 @@ async function proxyFile(url, req, cors) {
 const charset = t => (/charset=["']?([\w-]+)/i.exec(t) || [])[1] || '';
 
 /* ---------- Feeds prüfen (Cron) ---------- */
-export async function checkFeeds(env, now, only) {
-  if (!pushReady(env)) return [];
+export async function checkFeeds(env, now) {
+  if (!pushReady(env)) return;
   const subs = [], feeds = new Map();
   for (const { name } of (await env.KV.list({ prefix: 'sub:', limit: MAX_SUBS })).keys) {
-    if (only && name !== only) continue;
     const s = await env.KV.get(name, 'json'); if (!s) continue;
     subs.push(s); s.key = name;
     for (const src of s.sources) {
@@ -157,48 +151,36 @@ export async function checkFeeds(env, now, only) {
       feeds.get(src.url).to.push({ s, name: src.name });
     }
   }
-  if (!feeds.size) return [];
   // Viele Quellen werden auf mehrere Läufe verteilt
   const all = [...feeds.values()].sort((a, b) => a.url < b.url ? -1 : 1), rounds = Math.ceil(all.length / FEEDS_PER_RUN) || 1;
   const n = Math.floor(now / 900000) % rounds, budget = { left: PUSHES_PER_RUN };
-  // Vorher vermerken: bleibt «done» falsch, hat Cloudflare den Lauf abgebrochen (Rechenzeit)
-  if (!only) await env.KV.put('run', JSON.stringify({ at: now, done: false }));
-  const results = await Promise.all(all.slice(n * FEEDS_PER_RUN, (n + 1) * FEEDS_PER_RUN).map(async f => {
-    try { return { name: f.name, text: await checkFeed(env, f, now, budget) } }
-    catch (e) { return { name: f.name, text: 'Fehler: ' + (e.publicMessage || e.message), error: true } }
-  }));
-  if (!only) await env.KV.put('run', JSON.stringify({ at: now, done: true, results }));
-  return results;
+  await Promise.allSettled(all.slice(n * FEEDS_PER_RUN, (n + 1) * FEEDS_PER_RUN).map(f => checkFeed(env, f, now, budget)));
 }
 async function checkFeed(env, f, now, budget) {
   const key = 'feed:' + await hash(f.url), old = await env.KV.get(key, 'json');
   const h = {}; if (old?.etag) h['if-none-match'] = old.etag; if (old?.lm) h['if-modified-since'] = old.lm;
   const r = await get(f.url, h);
-  if (r.status === 304) return 'nichts Neues';
-  if (!r.ok) { r.body?.cancel(); throw fail('Server antwortet mit ' + r.status) }
+  if (r.status === 304) return;
+  if (!r.ok) { r.body?.cancel(); return }
   const items = parseItems(await readSome(r), f.kind).slice(0, 60);
-  if (!items.length) throw fail('keine Einträge im Feed gefunden');
+  if (!items.length) return;
   const seen = new Set(old?.seen || []), ids = await Promise.all(items.map(async i => (await hash(i.g)).slice(0, 12)));
   const fresh = items.filter((it, i) => !seen.has(ids[i]) && !(it.d && it.d < now - 3 * 864e5));
-  if (old && ids.every(i => seen.has(i))) return 'nichts Neues';
+  if (old && ids.every(i => seen.has(i))) return;
   // Zuerst merken, dann melden: lieber eine Mitteilung verlieren als dieselbe immer wieder schicken
   await env.KV.put(key, JSON.stringify({ seen: [...new Set([...ids, ...(old?.seen || [])])].slice(0, 300),
     etag: r.headers.get('etag') || '', lm: r.headers.get('last-modified') || '' }));
-  if (!old) return `Bestand erfasst (${items.length} Einträge), ab jetzt wird gemeldet`;
-  if (!fresh.length) return 'nichts Neues';
-  let sent = 0, failed = 0;
+  if (!old || !fresh.length) return;               // erster Lauf: nur Bestand aufnehmen
   for (const { s, name } of f.to) {
     const msgs = fresh.length > 3
       ? [{ title: name, body: `${fresh.length} neue Einträge, zuletzt: ${fresh[0].t}`, data: { ...fresh[0], s: f.url } }]
       : fresh.map(i => ({ title: name, body: i.t, data: { ...i, s: f.url } }));
     for (const m of msgs) {
-      if (budget.left-- <= 0) break;
+      if (budget.left-- <= 0) return;
       const st = await sendPush(env, s.sub, m);
-      if (st < 300) sent++; else failed = st;
       if (st === 404 || st === 410) { await env.KV.delete(s.key); break }
     }
   }
-  return `${fresh.length} neu, ${sent} gemeldet` + (failed ? `, Push-Dienst antwortet mit ${failed}` : '');
 }
 async function readSome(r) {
   const rd = r.body.getReader(), parts = []; let n = 0;
