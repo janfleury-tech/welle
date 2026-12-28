@@ -261,7 +261,7 @@ async function fetchSource(s,text){
     const f=parseFeed(text||await getText(s.url),s);if(!sources.has(s.id)&&!text)return;
     if(!s.named&&f.name){s.name=f.name;s.named=true}if(f.image)s.image=f.image;
     if(s.kind==='feed'&&f.items.filter(i=>i.audio).length>f.items.length/2)s.kind='podcast';
-    const fresh=f.items.map(i=>{const o=items.get(i.id);return{...i,src:s.name,simg:s.image,...(o?{full:o.full,seen:o.seen,date:isNaN(o.date)?i.date:o.date}:{})}});
+    const fresh=f.items.map(i=>{const o=items.get(i.id);return{...i,src:s.name,simg:s.image,...(o?{full:o.full,fv:o.fv,seen:o.seen,date:isNaN(o.date)?i.date:o.date}:{})}});
     for(const i of fresh)items.set(i.id,i);
     const mine=[...items.values()].filter(i=>i.sid===s.id).sort((a,b)=>b.date-a.date),old=mine.slice(s.kind==='podcast'?200:100);
     for(const i of old)items.delete(i.id);
@@ -463,6 +463,16 @@ async function toggleSave(i){
   if(tab==='saved')redraw();
 }
 const warm=html=>{for(const i of[...parseHtml(html).images].slice(0,15))new Image().src=i.src};   // Bilder in den Bildspeicher holen
+// Autorenkasten (Porträt, «von …») und doppelte Titelzeilen gehören nicht in den Lesetext
+function dropByline(d,url){
+  for(const e of d.querySelectorAll('[type=authors],[type=publishDate],[type=title],[class*=byline i],[class*=author i]:not(body):not(html):not(article):not(main),[rel=author]'))
+    if(e.textContent.length<700)e.remove();
+  for(const a of d.querySelectorAll('a[href*="/autoren/"],a[href*="/author/"]')){
+    if(!a.isConnected||a.closest('p,li,figcaption'))continue;   // Namensnennung im Fliesstext bleibt
+    let e=a;while(e.parentElement&&!e.parentElement.matches('article,main,body')&&e.parentElement.textContent.length<400&&!e.parentElement.querySelector('p'))e=e.parentElement;e.remove()}
+  // 20 Minuten: media.20min.ch liefert Porträts und Logos, die Artikelbilder kommen von image.20min.ch
+  if(/^https:\/\/(www\.)?20min\.ch\//.test(url))for(const m of d.querySelectorAll('img[src*="//media.20min.ch/"],a[href*="google.com/preferences"]'))m.remove();
+}
 function pageVideo(d,base){
   const found=[...d.querySelectorAll('meta[property^="og:video"],meta[name="twitter:player:stream"]')].map(m=>m.content);
   const scan=(x,n)=>{if(!x||typeof x!=='object'||n>8)return;if([x['@type']].flat().includes('VideoObject'))found.push(x.contentUrl,x.embedUrl);for(const v of Object.values(x))scan(v,n+1)};
@@ -472,15 +482,19 @@ function pageVideo(d,base){
   const e=all.map(embedUrl).find(Boolean);return e?frameEl(e):null}
 async function loadFull(i){
   const d=parseHtml(await getText(i.link));let best=null,max=0;
+  const video=pageVideo(d,i.link);dropByline(d,i.link);
   for(const e of d.querySelectorAll('article,main,[itemprop=articleBody],section,div')){
     let n=0;for(const p of e.querySelectorAll(':scope>p,:scope>*>p'))n+=p.textContent.trim().length;
     if(e.matches('article,[itemprop=articleBody]'))n*=1.3;if(n>max){max=n;best=e}}
-  if(!best||max<350)throw Error('Der volle Text liess sich nicht auslesen');
+  if(!best||max<350){
+    // Videobeiträge haben oft kaum Text: dann wenigstens das Video mit dem Vorspann zeigen
+    if(!video)throw Error('Der volle Text liess sich nicht auslesen');
+    best=document.createElement('div');best.innerHTML=sanitize(i.html||'',i.link)}
   const a=best.closest('article');if(a&&a.textContent.length<best.textContent.length*2.5)best=a;
   for(const e of best.querySelectorAll('h1,[hidden],[aria-hidden=true],[class*=share],[class*=related],[class*=newsletter],[class*=advert],[class*=cookie]'))e.remove();
   const o=document.createElement('div');o.append(clean(best,i.link));
-  if(!o.querySelector('video,iframe')){const v=pageVideo(d,i.link);if(v)o.prepend(v)}
-  i.full=o.innerHTML;
+  if(video&&!o.querySelector('video,iframe')){if(video.tagName==='VIDEO'&&i.image){video.setAttribute('poster',i.image);video.setAttribute('preload','none')}o.prepend(video)}
+  i.full=o.innerHTML;i.fv=2;
   if(items.has(i.id)){items.get(i.id).full=i.full;await quiet(put('items',items.get(i.id)))}
 }
 
@@ -558,7 +572,9 @@ function showItem(i){
   let state='';
   sheet(srcName(i)||'Artikel',(c,a,el)=>{
     a.append(saveBtn(i));if(i.link)a.append(ib('ext','Original öffnen',()=>window.open(i.link,'_blank','noopener')));
-    c.classList.add('read');const body=h('div',{class:'txt'}),html=i.full||i.html;
+    c.classList.add('read');
+    if(i.full&&i.fv!==2&&navigator.onLine&&cfg.proxy&&/20min\.ch\//.test(i.link||''))i.full='';   // früher geladene Fassung neu holen
+    const body=h('div',{class:'txt'}),html=i.full||i.html;
     c.append(meta(i,new Date(i.date).toLocaleDateString('de-CH',{day:'numeric',month:'long',year:'numeric'})),h('h1',{},i.title||''));
     if(i.sub)c.append(h('p',{class:'mut'},i.sub));
     if(i.kind==='episode')c.append(h('div',{class:'row'},playBtn(i),ib('q','Zur Warteschlange',()=>enqueue(i)),dlBtn(i)));
@@ -572,7 +588,7 @@ function showItem(i){
     if(i.image&&!hasVid&&i.kind!=='episode'&&!frag.querySelector('img,video,iframe'))c.append(img(i.image,'hero'));
     body.append(frag);if(!html&&i.text)body.append(h('p',{},i.text));c.append(body);
     const short=body.textContent.length<900;
-    const load=async()=>{state='Lade den ganzen Text …';draw();try{await loadFull(i);const s=saved.get(i.id);if(s){s.full=i.full;quiet(put('saved',s))}state=''}catch(e){state=e.message}draw()};
+    const load=async()=>{state='Lade den ganzen Text …';draw();try{await loadFull(i);const s=saved.get(i.id);if(s){s.full=i.full;s.fv=i.fv;quiet(put('saved',s))}state=''}catch(e){state=e.message}draw()};
     const draw=()=>{const s=stack.find(s=>s.el===el);if(s)s.draw()};
     const foot=h('div',{class:'row',style:'margin-top:24px'});
     if(state)c.append(h('p',{class:'mut',role:'status'},state));
