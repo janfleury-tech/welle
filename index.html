@@ -390,7 +390,7 @@ if('audioSession'in navigator){
 }
 function setSource(ep,url,t){cur=ep;pending=t>0||ep.from?(t>0?t:0)+(ep.from||0):null;audio.defaultPlaybackRate=cfg.rate;audio.src=url;audio.playbackRate=cfg.rate;metadata();if(!ep.news)ls.set('now',{id:ep.id,t:t||0})}
 function play(retry){
-  if(!cur)return;wanted=true;interrupted=false;msg='';if(!retry)tries=0;
+  if(!cur)return;videoOwns=false;wanted=true;interrupted=false;msg='';if(!retry)tries=0;
   if(sleepAt&&sleepAt<Date.now())sleepAt=0;
   const my=++token,from=pos();
   if(audio.error||!audio.src)setSource(cur,urlOf(cur),from);
@@ -437,14 +437,14 @@ audio.addEventListener('timeupdate',()=>{if(pending!==null)return;
   if(sleepAt&&Date.now()>=sleepAt){sleepAt=0;pause();return}
   if(Date.now()-lastSave>4000&&!audio.ended)savePos();if(!document.hidden)drawTime()});
 audio.addEventListener('loadedmetadata',()=>{if(pending!==null){audio.currentTime=Math.min(pending,(audio.duration||1e9)-1);pending=null}position();drawPlayer()});
-audio.addEventListener('playing',()=>{wanted=true;interrupted=false;msg='';handlers();metadata();position();drawPlayer()});   // iOS beachtet Handler teils erst, wenn etwas spielt
+audio.addEventListener('playing',()=>{videoOwns=false;wanted=true;interrupted=false;msg='';handlers();metadata();position();drawPlayer()});   // iOS beachtet Handler teils erst, wenn etwas spielt
 audio.addEventListener('pause',()=>{if(audio.ended||!audio.paused)return;if(pending===null)savePos();if(wanted){wanted=false;interrupted=true;token++;msg='Unterbrochen. Play spielt hier weiter.'}position();drawPlayer()});
 audio.addEventListener('error',()=>{if(wanted)recover(token,pos())});
 audio.addEventListener('seeked',()=>{position();drawTime()});
 const ms=navigator.mediaSession;
 function metadata(){if(!ms||!window.MediaMetadata||!cur)return;const c=cover(cur);
   ms.metadata=new MediaMetadata({title:cur.title,artist:srcName(cur),album:'Welle',artwork:[c?{src:c}:{src:$('link[rel=apple-touch-icon]').href,sizes:'180x180',type:'image/png'}]})}
-function position(){if(!ms)return;ms.playbackState=wanted?'playing':'paused';const d=total();if(!ms.setPositionState||!isFinite(d)||!d)return;try{ms.setPositionState({duration:d,playbackRate:audio.playbackRate||1,position:Math.min(pos(),d)})}catch{}}
+function position(){if(!ms||videoOwns)return;ms.playbackState=wanted?'playing':'paused';const d=total();if(!ms.setPositionState||!isFinite(d)||!d)return;try{ms.setPositionState({duration:d,playbackRate:audio.playbackRate||1,position:Math.min(pos(),d)})}catch{}}
 function handlers(){if(!ms)return;const s=cfg.keys!=='track',t=cfg.keys!=='seek',H={play:()=>play(),pause,
   seekbackward:s?()=>seekTo(pos()-15):null,seekforward:s?()=>seekTo(pos()+30):null,previoustrack:t&&!cur?.news?prevEp:null,nexttrack:t&&!cur?.news?nextEp:null,seekto:a=>seekTo(a.seekTime)};
   for(const k in H)try{ms.setActionHandler(k,H[k])}catch{}}
@@ -659,13 +659,11 @@ function enhance(root,i){
       f.replaceWith(d.video?videoBox(videoEl(d.to?`${d.url}#t=${d.from},${d.to}`:d.url,d.poster),m):mediaCard(m))}).catch(()=>{});   // sonst bleibt der SRF-Player
   }
 }
-// Läuft beim Sperren noch ein Video, übernimmt das Audio-Element den Ton (iOS hält Videos sonst an)
-let liveVideo=null;
-document.addEventListener('play',e=>{if(e.target.tagName==='VIDEO')liveVideo=e.target},true);
-document.addEventListener('pause',e=>{if(e.target.tagName==='VIDEO')e.target.stoppedAt=Date.now()},true);
-document.addEventListener('visibilitychange',()=>{const v=liveVideo;
-  if(!document.hidden||!v?.isConnected||!v.news||v.ended||document.pictureInPictureElement||(v.paused&&!(Date.now()-v.stoppedAt<600)))return;
-  liveVideo=null;const at=Math.max(0,v.currentTime-v.news.from);v.pause();playNews(v.news,at)});
+// Startet ein Video, gehören Sperrbildschirm und Kopfhörertasten dem Video, nicht mehr dem Podcast
+let videoOwns=false;
+document.addEventListener('play',e=>{const v=e.target;if(v.tagName!=='VIDEO')return;videoOwns=true;if(!ms)return;
+  for(const k of['play','pause','seekbackward','seekforward','previoustrack','nexttrack','seekto'])try{ms.setActionHandler(k,null)}catch{}
+  try{ms.setPositionState?.();ms.playbackState='none';if(window.MediaMetadata&&v.news)ms.metadata=new MediaMetadata({title:v.news.title,artist:v.news.src,album:'Welle',artwork:v.news.image?[{src:v.news.image}]:[]})}catch{}},true);
 
 /* ===== Lesemodus ===== */
 function showItem(i){
