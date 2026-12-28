@@ -375,7 +375,7 @@ function mix(){
 let cur=null,wanted=false,pending=null,prepared=null,token=0,tries=0,lastSave=0,interrupted=false,sessionCut=false,msg='',dragging=false;
 let queue=ls.get('queue',[]),hist=ls.get('hist',[]),sleepAt=0,sleepEnd=false,sleepT;
 const RATES=[.8,1,1.2,1.5,1.75,2];
-const pos=()=>pending??(audio.currentTime||0), total=()=>isFinite(audio.duration)&&audio.duration||cur?.dur||0;
+const start=()=>cur?.from||0, pos=()=>Math.max(0,(pending??(audio.currentTime||0))-start()), total=()=>cur?.to?cur.to-start():isFinite(audio.duration)&&audio.duration||cur?.dur||0;
 const urlOf=ep=>files.get(ep.id)?.url||ep.audio;
 const startAt=ep=>{const p=prog.get(ep.id);return p&&!p.done?p.t:0};
 function savePos(){if(!cur||cur.news)return;const t=pos(),d=total(),p={id:cur.id,t,d,done:d>120?t>d-20:!!d&&t>d-2,at:Date.now()};if(!t&&!prog.has(cur.id))return;
@@ -388,13 +388,13 @@ if('audioSession'in navigator){
   navigator.audioSession.addEventListener?.('statechange',()=>{const s=navigator.audioSession.state;if(s==='interrupted')sessionCut=true;
     if(s==='active'&&sessionCut){sessionCut=false;if(interrupted)play()}});   // nur nach echtem Unterbruch durch iOS
 }
-function setSource(ep,url,t){cur=ep;pending=t>0?t:null;audio.defaultPlaybackRate=cfg.rate;audio.src=url;audio.playbackRate=cfg.rate;metadata();if(!ep.news)ls.set('now',{id:ep.id,t:t||0})}
+function setSource(ep,url,t){cur=ep;pending=t>0||ep.from?(t>0?t:0)+(ep.from||0):null;audio.defaultPlaybackRate=cfg.rate;audio.src=url;audio.playbackRate=cfg.rate;metadata();if(!ep.news)ls.set('now',{id:ep.id,t:t||0})}
 function play(retry){
   if(!cur)return;wanted=true;interrupted=false;msg='';if(!retry)tries=0;
   if(sleepAt&&sleepAt<Date.now())sleepAt=0;
   const my=++token,from=pos();
   if(audio.error||!audio.src)setSource(cur,urlOf(cur),from);
-  else if(audio.ended)audio.currentTime=0;
+  else if(audio.ended)audio.currentTime=start();
   audio.play().catch(e=>{if(my!==token||e.name==='AbortError')return;
     if(e.name==='NotAllowedError'){wanted=false;interrupted=true;msg='Bitte auf Play tippen';drawPlayer()}else recover(my,from)});
   // Nach langer Pause meldet iOS manchmal «spielt», ohne dass die Zeit läuft
@@ -408,7 +408,7 @@ function recover(my,from){
   tx('files','readonly',o=>o.get(cur.id)).then(x=>{if(x)f.url=URL.createObjectURL(x.blob);go()},go);   // Datei frisch aus der Ablage holen
 }
 function pause(){wanted=false;interrupted=false;token++;audio.pause();savePos();drawPlayer()}
-function seekTo(t){const d=audio.duration||1e9;t=Math.max(0,Math.min(t,d-1));if(audio.readyState<1)pending=t;else audio.currentTime=t;savePos();position();drawPlayer()}
+function seekTo(t){const d=(cur?.to?total():audio.duration)||1e9;t=Math.max(0,Math.min(t,d-1))+start();if(audio.readyState<1)pending=t;else audio.currentTime=t;savePos();position();drawPlayer()}
 function playEp(ep){
   keep(ep);if(cur?.id===ep.id){wanted?pause():play();return}
   if(cur&&!cur.news){savePos();hist=[...hist.filter(i=>i!==cur.id),cur.id].slice(-20);ls.set('hist',hist)}
@@ -433,6 +433,7 @@ const nextEp=()=>{if(cur)savePos();if(!advance())toast('Die Warteschlange ist le
 const prevEp=()=>{if(pos()>10||!hist.length)return seekTo(0);const ep=find(hist.at(-1));hist=hist.slice(0,-1);ls.set('hist',hist);if(!ep)return seekTo(0);
   savePos();if(cur)queue=[cur.id,...queue];setSource(ep,urlOf(ep),startAt(ep));play();saveQueue()};
 audio.addEventListener('timeupdate',()=>{if(pending!==null)return;
+  if(cur?.to&&audio.currentTime>=cur.to){wanted=false;token++;audio.pause();audio.currentTime=start();position();drawPlayer();return}   // Ausschnitt zu Ende
   if(sleepAt&&Date.now()>=sleepAt){sleepAt=0;pause();return}
   if(Date.now()-lastSave>4000&&!audio.ended)savePos();if(!document.hidden)drawTime()});
 audio.addEventListener('loadedmetadata',()=>{if(pending!==null){audio.currentTime=Math.min(pending,(audio.duration||1e9)-1);pending=null}position();drawPlayer()});
@@ -443,7 +444,7 @@ audio.addEventListener('seeked',()=>{position();drawTime()});
 const ms=navigator.mediaSession;
 function metadata(){if(!ms||!window.MediaMetadata||!cur)return;const c=cover(cur);
   ms.metadata=new MediaMetadata({title:cur.title,artist:srcName(cur),album:'Welle',artwork:[c?{src:c}:{src:$('link[rel=apple-touch-icon]').href,sizes:'180x180',type:'image/png'}]})}
-function position(){if(!ms)return;ms.playbackState=wanted?'playing':'paused';const d=audio.duration;if(!ms.setPositionState||!isFinite(d)||!d)return;try{ms.setPositionState({duration:d,playbackRate:audio.playbackRate||1,position:Math.min(pos(),d)})}catch{}}
+function position(){if(!ms)return;ms.playbackState=wanted?'playing':'paused';const d=total();if(!ms.setPositionState||!isFinite(d)||!d)return;try{ms.setPositionState({duration:d,playbackRate:audio.playbackRate||1,position:Math.min(pos(),d)})}catch{}}
 function handlers(){if(!ms)return;const s=cfg.keys!=='track',t=cfg.keys!=='seek',H={play:()=>play(),pause,
   seekbackward:s?()=>seekTo(pos()-15):null,seekforward:s?()=>seekTo(pos()+30):null,previoustrack:t&&!cur?.news?prevEp:null,nexttrack:t&&!cur?.news?nextEp:null,seekto:a=>seekTo(a.seekTime)};
   for(const k in H)try{ms.setActionHandler(k,H[k])}catch{}}
@@ -607,7 +608,7 @@ function card(i){
 const epRow=(ep,extra)=>h('div',{},h('button',{class:'g',onclick:()=>showItem(ep)},img(cover(ep)),h('span',{},h('b',{},ep.title),h('span',{class:'mut sm'},[srcName(ep),ago(ep.date),mins(ep.dur)].filter(Boolean).join(' · ')))),extra);
 
 /* ===== Ton und Video in Nachrichten ===== */
-const newsTrack=(i,url,title,image,dur)=>({id:'news:'+url,news:true,sid:i.sid,src:srcName(i),title:title||i.title,audio:url,image:image||'',item:i,dur:dur||0});
+const newsTrack=(i,url,title,image,dur,from,to)=>({id:'news:'+url+(to?'@'+from:''),from:from||0,to:to||0,news:true,sid:i.sid,src:srcName(i),title:title||i.title,audio:url,image:image||'',item:i,dur:dur||0});
 function playNews(m,at=0){
   if(cur?.id===m.id){if(at)seekTo(at);return play()}
   if(cur&&!cur.news){savePos();hist=[...hist.filter(i=>i!==cur.id),cur.id].slice(-20);ls.set('hist',hist)}
@@ -630,14 +631,23 @@ function drawCards(){for(const e of document.querySelectorAll('.media'))drawCard
 const srfCache=new Map();
 function srfData(urn){
   if(!srfCache.has(urn))srfCache.set(urn,fetch(`https://il.srgssr.ch/integrationlayer/2.0/mediaComposition/byUrn/${urn}.json`,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)}).then(r=>r.json()).then(j=>{
-    const c=j.chapterList.find(x=>x.urn===urn)||j.chapterList[0],ok=(c.resourceList||[]).filter(r=>/^https:/.test(r.url)&&r.tokenType==='NONE'&&!r.drmList?.length);
+    // Ein Ausschnitt ist ein Teil einer ganzen Sendung: Start und Ende mitnehmen, sonst läuft alles
+    let c=j.chapterList.find(x=>x.urn===urn),seg=null;
+    if(!c)for(const x of j.chapterList){const s=x.segmentList?.find(s=>s.urn===urn);if(s){c=x;seg=s;break}}
+    if(!c)throw Error('nicht gefunden');
+    const ok=(c.resourceList||[]).filter(r=>/^https:/.test(r.url)&&r.tokenType==='NONE'&&!r.drmList?.length);
     const by=re=>ok.find(r=>re.test(r.mimeType))?.url,hls=by(/mpegurl/i),file=by(/^audio\//)||by(/^video\/mp4/),native=document.createElement('video').canPlayType('application/vnd.apple.mpegurl');
     const url=urn.includes(':audio:')?file||hls:native&&hls||file||hls;if(!url)throw Error('keine Quelle');
-    return{video:urn.includes(':video:'),url,sound:file||hls,poster:https(c.imageUrl||''),title:c.title,dur:(c.duration||0)/1000}}).catch(e=>{srfCache.delete(urn);throw e}));
+    const from=seg?seg.markIn/1000:0,to=seg?seg.markOut/1000:0,info=seg||c;
+    return{video:urn.includes(':video:'),url,sound:seg&&native&&hls||file||hls,poster:https(info.imageUrl||''),title:info.title,dur:(info.duration||0)/1000,from,to}}).catch(e=>{srfCache.delete(urn);throw e}));
   return srfCache.get(urn);
 }
 function videoBox(v,m){
-  v.news=m;return h('div',{class:'vbox'},v);
+  v.news=m;
+  if(m.to){const keepIn=()=>{if(v.currentTime<m.from-1)v.currentTime=m.from};   // Video auf den Ausschnitt begrenzen
+    v.addEventListener('loadedmetadata',keepIn);v.addEventListener('play',keepIn);v.addEventListener('seeked',keepIn);
+    v.addEventListener('timeupdate',()=>{if(v.currentTime>=m.to){v.pause();v.currentTime=m.from}})}
+  return h('div',{class:'vbox'},v);
 }
 // Standard-Player durch eigene Karten ersetzen
 function enhance(root,i){
@@ -645,7 +655,8 @@ function enhance(root,i){
   for(const v of root.querySelectorAll('video')){const mark=document.createComment('');v.replaceWith(mark);mark.replaceWith(videoBox(v,newsTrack(i,v.getAttribute('src'),i.title,v.getAttribute('poster'))))}
   for(const f of root.querySelectorAll('iframe[src^="https://www.srf.ch/play/embed?urn="]')){
     const urn=f.getAttribute('src').split('urn=')[1];
-    srfData(urn).then(d=>{if(!f.isConnected)return;f.replaceWith(d.video?videoBox(videoEl(d.url,d.poster),newsTrack(i,d.sound,d.title,d.poster,d.dur)):mediaCard(newsTrack(i,d.url,d.title,d.poster,d.dur)))}).catch(()=>{});   // sonst bleibt der SRF-Player
+    srfData(urn).then(d=>{if(!f.isConnected)return;const m=newsTrack(i,d.video?d.sound:d.url,d.title,d.poster,d.dur,d.from,d.to);
+      f.replaceWith(d.video?videoBox(videoEl(d.to?`${d.url}#t=${d.from},${d.to}`:d.url,d.poster),m):mediaCard(m))}).catch(()=>{});   // sonst bleibt der SRF-Player
   }
 }
 // Läuft beim Sperren noch ein Video, übernimmt das Audio-Element den Ton (iOS hält Videos sonst an)
@@ -654,7 +665,7 @@ document.addEventListener('play',e=>{if(e.target.tagName==='VIDEO')liveVideo=e.t
 document.addEventListener('pause',e=>{if(e.target.tagName==='VIDEO')e.target.stoppedAt=Date.now()},true);
 document.addEventListener('visibilitychange',()=>{const v=liveVideo;
   if(!document.hidden||!v?.isConnected||!v.news||v.ended||document.pictureInPictureElement||(v.paused&&!(Date.now()-v.stoppedAt<600)))return;
-  liveVideo=null;const at=v.currentTime;v.pause();playNews(v.news,at)});
+  liveVideo=null;const at=Math.max(0,v.currentTime-v.news.from);v.pause();playNews(v.news,at)});
 
 /* ===== Lesemodus ===== */
 function showItem(i){
