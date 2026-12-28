@@ -479,6 +479,11 @@ function dropByline(d,url){
   for(const a of d.querySelectorAll('a[href*="/autoren/"],a[href*="/author/"]')){
     if(!a.isConnected||a.closest('p,li,figcaption'))continue;   // Namensnennung im Fliesstext bleibt
     let e=a;while(e.parentElement&&!e.parentElement.matches('article,main,body')&&e.parentElement.textContent.length<400&&!e.parentElement.querySelector('p'))e=e.parentElement;e.remove()}
+  if(/^https:\/\/www\.srf\.ch\//.test(url)){
+    // Vorschaubild weglassen, wenn darunter ohnehin der Player steht; dazu Teilen-Leiste, Titelzeile, Autoren- und Personenkasten
+    if(d.querySelector('.articlepage__topmedia [data-asset]'))for(const m of d.querySelectorAll('.articlepage__topmedia .image,.articlepage__topmedia picture'))m.remove();
+    for(const m of d.querySelectorAll('.sharing-bar,[data-id*="share"],.article-title,.article-author,.articlepage__breadcrumbs,[data-event-source="People Box"]'))m.remove();
+  }
   // 20 Minuten: media.20min.ch liefert Porträts und Logos, die Artikelbilder kommen von image.20min.ch
   if(/^https:\/\/(www\.)?20min\.ch\//.test(url))for(const m of d.querySelectorAll('img[src*="//media.20min.ch/"],a[href*="google.com/preferences"]'))m.remove();
 }
@@ -505,7 +510,7 @@ async function loadFull(i){
   for(const e of best.querySelectorAll('h1,[hidden],[aria-hidden=true],[class*=share],[class*=related],[class*=newsletter],[class*=advert],[class*=cookie]'))e.remove();
   const o=document.createElement('div');o.append(clean(best,i.link));
   if(video&&!o.querySelector('video,audio,iframe')){if(video.tagName==='VIDEO'&&i.image){video.setAttribute('poster',i.image);video.setAttribute('preload','none')}o.prepend(video)}
-  i.full=o.innerHTML;i.fv=3;
+  i.full=o.innerHTML;i.fv=4;
   if(items.has(i.id)){items.get(i.id).full=i.full;await quiet(put('items',items.get(i.id)))}
 }
 
@@ -584,7 +589,7 @@ function showItem(i){
   sheet(srcName(i)||'Artikel',(c,a,el)=>{
     a.append(saveBtn(i));if(i.link)a.append(ib('ext','Original öffnen',()=>window.open(i.link,'_blank','noopener')));
     c.classList.add('read');
-    if(i.full&&i.fv!==3&&navigator.onLine&&cfg.proxy)i.full='';   // früher geladene Fassung neu holen
+    if(i.full&&i.fv!==4&&navigator.onLine&&cfg.proxy)i.full='';   // früher geladene Fassung neu holen
     const body=h('div',{class:'txt'}),html=i.full||i.html;
     c.append(meta(i,new Date(i.date).toLocaleDateString('de-CH',{day:'numeric',month:'long',year:'numeric'})),h('h1',{},i.title||''));
     if(i.sub)c.append(h('p',{class:'mut'},i.sub));
