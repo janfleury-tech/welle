@@ -270,7 +270,7 @@ async function fetchSource(s,text){
     const f=parseFeed(text||await getText(s.url),s);if(!sources.has(s.id)&&!text)return;
     if(!s.named&&f.name){s.name=f.name;s.named=true}if(f.image)s.image=f.image;
     if(s.kind==='feed'&&f.items.filter(i=>i.audio).length>f.items.length/2)s.kind='podcast';
-    const fresh=f.items.map(i=>{const o=items.get(i.id);return{...i,src:s.name,simg:s.image,...(o?{full:o.full,fv:o.fv,sum:o.sum,seen:o.seen,date:isNaN(o.date)?i.date:o.date}:{})}});
+    const fresh=f.items.map(i=>{const o=items.get(i.id);return{...i,src:s.name,simg:s.image,...(o?{full:o.full,fv:o.fv,sum:o.sum,sv:o.sv,seen:o.seen,date:isNaN(o.date)?i.date:o.date}:{})}});
     for(const i of fresh)items.set(i.id,i);
     const mine=[...items.values()].filter(i=>i.sid===s.id).sort((a,b)=>b.date-a.date),old=mine.slice(s.kind==='podcast'?200:100);
     for(const i of old)items.delete(i.id);
@@ -521,9 +521,9 @@ async function summarize(i){
   const text=plain(i.full||i.html||i.text);
   if(text.length<200)throw Error('Der Text ist zu kurz zum Zusammenfassen.');
   const r=await api('/summary',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:text.slice(0,12000)}),signal:AbortSignal.timeout(60000)}).catch(e=>{throw e.name==='TimeoutError'?Error('Die KI braucht zu lange. Bitte nochmals versuchen.'):e});
-  i.sum=(await r.json()).summary;
-  if(items.has(i.id)){const o=items.get(i.id);o.sum=i.sum;o.full=i.full;o.fv=i.fv;await quiet(put('items',o))}
-  const s=saved.get(i.id);if(s){s.sum=i.sum;s.full=i.full;s.fv=i.fv;await quiet(put('saved',s))}
+  i.sum=(await r.json()).summary;i.sv=2;
+  if(items.has(i.id)){const o=items.get(i.id);o.sum=i.sum;o.sv=i.sv;o.full=i.full;o.fv=i.fv;await quiet(put('items',o))}
+  const s=saved.get(i.id);if(s){s.sum=i.sum;s.sv=i.sv;s.full=i.full;s.fv=i.fv;await quiet(put('saved',s))}
 }
 
 /* ===== Mitteilungen ===== */
@@ -606,7 +606,7 @@ function showItem(i){
     c.append(meta(i,new Date(i.date).toLocaleDateString('de-CH',{day:'numeric',month:'long',year:'numeric'})),h('h1',{},i.title||''));
     if(i.sub)c.append(h('p',{class:'mut'},i.sub));
     if(i.kind==='article'&&cfg.proxy){
-      if(i.sum)c.append(h('div',{class:'sum'},h('b',{},'Zusammenfassung'),h('ul',{},i.sum.split('\n').map(l=>l.replace(/^\s*[-*•]\s*/,'').replace(/\*\*/g,'').trim()).filter(Boolean).map(l=>h('li',{},l))),h('p',{class:'mut sm'},'Von einer KI erstellt. Sie kann Fehler enthalten.')));
+      if(i.sum&&i.sv===2)c.append(h('div',{class:'sum'},h('b',{},'Zusammenfassung'),h('ul',{},i.sum.split('\n').map(l=>l.replace(/^\s*[-*•]\s*/,'').replace(/\*\*/g,'').trim()).filter(Boolean).map(l=>h('li',{},l))),h('p',{class:'mut sm'},'Von einer KI erstellt. Sie kann Fehler enthalten.')));
       else c.append(h('div',{class:'row'},btn(sumState==='busy'?'Fasse zusammen …':'Zusammenfassen',async()=>{
         if(sumState==='busy')return;const draw=()=>stack.find(s=>s.el===el)?.draw();sumState='busy';draw();
         try{await summarize(i);sumState=''}catch(e){sumState=e.message}draw()},'pri')));
