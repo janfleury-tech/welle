@@ -18,8 +18,9 @@ const enc = new TextEncoder();
 
 export default {
   async fetch(req, env) {
+    const allowed = originOf(env.ALLOWED_ORIGIN);
     const cors = {
-      'access-control-allow-origin': env.ALLOWED_ORIGIN || 'null',
+      'access-control-allow-origin': allowed || 'null',
       'access-control-allow-headers': 'x-app-key, content-type, range',
       'access-control-allow-methods': 'GET, POST, OPTIONS',
       'access-control-expose-headers': 'content-length, content-range, x-charset',
@@ -28,10 +29,10 @@ export default {
     };
     const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' } });
     try {
-      if (!env.ALLOWED_ORIGIN || !env.APP_KEY) return json({ error: 'Worker ist unvollständig eingerichtet: ALLOWED_ORIGIN oder APP_KEY fehlt' }, 500);
-      if (req.headers.get('origin') !== env.ALLOWED_ORIGIN) return json({ error: 'Herkunft nicht erlaubt' }, 403);
+      if (!allowed || !env.APP_KEY) return json({ error: 'Worker ist unvollständig eingerichtet: ALLOWED_ORIGIN oder APP_KEY fehlt' }, 500);
+      if (req.headers.get('origin') !== allowed) return json({ error: 'Herkunft nicht erlaubt' }, 403);
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-      if (!await sameSecret(req.headers.get('x-app-key') || '', env.APP_KEY)) return json({ error: 'Zugangscode stimmt nicht' }, 401);
+      if (!await sameSecret(req.headers.get('x-app-key') || '', env.APP_KEY.trim())) return json({ error: 'Zugangscode stimmt nicht' }, 401);
       if (limited(req.headers.get('cf-connecting-ip') || '')) return json({ error: 'Zu viele Anfragen, bitte kurz warten' }, 429);
 
       const u = new URL(req.url), route = req.method + ' ' + u.pathname;
@@ -64,6 +65,11 @@ export default {
 };
 
 /* ---------- Schutz ---------- */
+// Verzeiht Schrägstrich, Pfad, Grossschreibung, Leerzeichen und fehlendes https://
+function originOf(v) {
+  const s = String(v || '').trim();
+  try { return s ? new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s).origin : '' } catch { return '' }
+}
 function fail(msg, status = 400) { const e = new Error(msg); e.publicMessage = msg; e.status = status; return e }
 async function sameSecret(a, b) {
   const [x, y] = await Promise.all([a, b].map(s => crypto.subtle.digest('SHA-256', enc.encode(s))));
