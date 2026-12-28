@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Welle</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data: blob:; media-src https: http: blob:; connect-src 'self' https: http://localhost:* blob:; frame-src https://www.youtube-nocookie.com; manifest-src 'self' data:; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://itunes.apple.com; style-src 'unsafe-inline'; img-src https: data: blob:; media-src https: http: blob:; connect-src 'self' https: http://localhost:* blob:; frame-src https://www.youtube-nocookie.com; manifest-src 'self' data:; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="description" content="Ruhiger Feed für Nachrichten und Podcasts">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -650,6 +650,16 @@ function showPod(s){
       l.length>n?btn('Ältere Folgen',()=>{n+=40;redraw()}):'');
   },{live:true});
 }
+/* Apple bremst die geteilten Adressen von Cloudflare (429). Darum fragt das Gerät selbst:
+   zuerst normal, dann per JSONP (Apples älterer Weg ohne CORS), erst zuletzt über den Worker. */
+function jsonp(url){return new Promise((ok,no)=>{
+  const n='apple'+Date.now(),s=document.createElement('script'),end=(f,v)=>{clearTimeout(t);s.remove();window[n]=()=>{};f(v)},t=setTimeout(()=>end(no,Error('Zeit')),10000);
+  window[n]=d=>end(ok,d);s.onerror=()=>end(no,Error('Netz'));s.onload=()=>setTimeout(()=>end(no,Error('Antwort')),0);s.referrerPolicy='no-referrer';s.src=url+'&callback='+n;document.head.append(s)})}
+async function apple(url){
+  try{const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(10000)});if(r.ok)return await r.json()}catch{}
+  try{return await jsonp(url)}catch{}
+  return JSON.parse(await getText(url));
+}
 async function podSearch(q){
   q=q.trim();if(!q)return;
   if(/^https?:\/\/|^[\w-]+(\.[\w-]+)+\//.test(q)){toast('Lade Podcast …');try{const s=await addSource(await resolve(q));render();if(s.kind==='podcast')showPod(s);else toast('Hinzugefügt, enthält aber keine Folgen')}catch(e){toast(e.message)}return}
@@ -660,7 +670,7 @@ async function podSearch(q){
       return h('div',{},h('span',{class:'g'},img(https(r.artworkUrl100)),h('span',{},h('b',{},r.collectionName),h('span',{class:'mut sm'},r.artistName||''))),b)})));
   });
   const s=stack.at(-1);
-  try{res=JSON.parse(await getText('https://itunes.apple.com/search?media=podcast&entity=podcast&country=CH&limit=25&term='+encodeURIComponent(q))).results.filter(r=>r.feedUrl)}catch(e){err=e instanceof SyntaxError?'Apple hat unerwartet geantwortet. Bitte nochmals versuchen.':e.message}
+  try{res=(await apple('https://itunes.apple.com/search?media=podcast&entity=podcast&country=CH&limit=25&term='+encodeURIComponent(q))).results.filter(r=>r.feedUrl)}catch(e){err=navigator.onLine?'Die Podcast-Suche von Apple antwortet gerade nicht. Versuche es in ein paar Minuten nochmals, oder füge im Suchfeld die RSS-Adresse des Podcasts ein.':'Du bist offline.'}
   if(stack.includes(s))s.draw();
 }
 function showCloud(){
