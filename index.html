@@ -299,7 +299,7 @@ async function fetchSource(s,text){
 async function refresh(force){
   if(busy)return;
   if(!navigator.onLine){if(force)toast('Du bist offline. Geladene Beiträge bleiben lesbar.');return}
-  const due=[...sources.values()].filter(s=>force||Date.now()-(s.tried||0)>GAP[s.freq]);if(!due.length)return;
+  const due=[...sources.values()].filter(s=>force||s.error||Date.now()-(s.tried||0)>GAP[s.freq]);if(!due.length)return;
   busy=1;spin();const before=items.size;
   await Promise.all(Array.from({length:3},async()=>{for(let s;s=due.shift();)await fetchSource(s)}));
   for(const s of[...sources.values()].filter(s=>s.flaky))await fetchSource(s);
