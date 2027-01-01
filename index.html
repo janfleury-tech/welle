@@ -171,9 +171,11 @@ const srcName=i=>sources.get(i.sid)?.name||i.src||'';
 const cover=i=>i.image||sources.get(i.sid)?.image||i.simg||'';
 
 /* ===== Netz ===== */
+let reached=false;
 async function api(path,opt={}){
   if(!cfg.proxy)throw Error('Cloudflare-Adresse fehlt (Einstellungen)');
-  let r;try{r=await fetch(cfg.proxy+path,{...opt,headers:{'x-app-key':cfg.key,...opt.headers}})}catch(e){if(e.name==='AbortError')throw e;throw Object.assign(Error(navigator.onLine?'Worker nicht erreichbar. Adresse und ALLOWED_ORIGIN prüfen.':'Offline'),{net:navigator.onLine})}
+  let r;try{r=await fetch(cfg.proxy+path,{...opt,headers:{'x-app-key':cfg.key,...opt.headers}})}catch(e){if(e.name==='AbortError')throw e;throw Object.assign(Error(!navigator.onLine?'Offline':reached?'Die Verbindung ist abgebrochen':'Worker nicht erreichbar. Adresse und ALLOWED_ORIGIN prüfen.'),{net:navigator.onLine})}
+  reached=true;
   if(!r.ok){let m;try{m=(await r.json()).error}catch{}throw Error(m||'Fehler '+r.status)}
   return r;
 }
@@ -279,7 +281,7 @@ const mk=(s,o)=>({id:s.id+'|'+o.g,sid:s.id,src:s.name,image:'',...o});
 const GAP={often:10*6e4,normal:20*6e4,rare:3*36e5};
 let busy=0;
 async function fetchSource(s,text){
-  const began=s.tried=Date.now();
+  const began=s.tried=Date.now();s.flaky=false;
   try{
     const f=parseFeed(text||await load(s.url),s);if(!sources.has(s.id)&&!text)return;
     if(!s.named&&f.name){s.name=f.name;s.named=true}if(f.image)s.image=f.image;
@@ -290,7 +292,7 @@ async function fetchSource(s,text){
     for(const i of old)items.delete(i.id);
     s.ok=Date.now();s.error='';
     await put('items',...fresh);if(old.length)await del('items',...old.map(i=>i.id));
-  }catch(e){if(broken(e)&&(document.hidden||leftAt>=began)){s.tried=0;s.error=''}
+  }catch(e){s.flaky=!!broken(e);if(broken(e)&&(document.hidden||leftAt>=began)){s.tried=0;s.error=''}
     else s.error=e.name==='TimeoutError'||e.name==='AbortError'?'Das Laden hat zu lange gedauert':e instanceof TypeError&&/load failed|failed to fetch|network/i.test(e.message)?'Die Verbindung ist abgebrochen':e instanceof SyntaxError?'Unerwartete Antwort':e.message;if(s.error==='Offline')s.error=''}
   if(sources.has(s.id))await quiet(put('sources',s));
 }
@@ -300,6 +302,7 @@ async function refresh(force){
   const due=[...sources.values()].filter(s=>force||Date.now()-(s.tried||0)>GAP[s.freq]);if(!due.length)return;
   busy=1;spin();const before=items.size;
   await Promise.all(Array.from({length:3},async()=>{for(let s;s=due.shift();)await fetchSource(s)}));
+  for(const s of[...sources.values()].filter(s=>s.flaky))await fetchSource(s);
   busy=0;order=null;
   if(!stack.length||tab!=='feed')if(tab!=='feed'||scrollY<300||force)render();else if(items.size!==before)toast('Neue Beiträge geladen');
   spin();
